@@ -106,4 +106,33 @@ test.describe('Search Sort Loading UX & Performance E2E', () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test('Ignores non-HTTP(S) and dangerous URL schemes (javascript:, data:, vbscript:)', async ({ page }) => {
+    await page.goto('/catalogue?q=canada', { waitUntil: 'load' });
+
+    const dangerousSchemes = [
+      'javascript:void(0)',
+      'JavaScript:void(0)',
+      'data:text/html,<script>1</script>',
+      'vbscript:msgbox(1)',
+    ];
+
+    for (const schemeHref of dangerousSchemes) {
+      await page.evaluate((href) => {
+        const menu = document.querySelector('#sort-dropdown .dropdown-menu');
+        if (!menu) return;
+        const fakeLink = document.createElement('a');
+        fakeLink.className = 'dropdown-item test-scheme-link';
+        fakeLink.setAttribute('href', href);
+        fakeLink.textContent = 'Test Scheme';
+        fakeLink.addEventListener('click', (e) => e.preventDefault());
+        menu.appendChild(fakeLink);
+        fakeLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+        fakeLink.remove();
+      }, schemeHref);
+
+      await expect(page.locator('#sort-dropdown .dropdown-toggle')).not.toHaveClass(/is-search-loading/);
+      await expect(page.locator('#documents')).not.toHaveClass(/is-search-loading/);
+    }
+  });
 });
