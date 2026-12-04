@@ -220,6 +220,9 @@ class CatalogController < ApplicationController
                            component: CheckboxFacetComponent,
                            tag: 'tag_resource_type_ssim_str',
                            ex: 'tag_resource_type_ssim_str',
+                           # Heritage only: hidden in Canadiana because Collection already covers it (platform-development#118).
+                           # resource_type_ssim is still indexed, so f[resource_type_ssim_str][] API filters keep working.
+                           if: ->(context, _config, _facet = nil) { CatalogController.heritage?(context) },
                            sort: 'count', limit: 8, suggest: true, index_range: true
                            
     config.add_facet_field 'serial_title_str',
