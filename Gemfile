@@ -4,7 +4,8 @@ git_source(:github) { |repo| "https://github.com/#{repo}.git" }
 ruby "~> 3.4.1"
 
 # Bundle edge Rails instead: gem "rails", github: "rails/rails", branch: "main"
-gem 'rails', '~> 7.2.4'
+gem 'rails', '~> 8.0.5.2'
+gem 'json', '< 3.0'
 
 gem 'rack', '>= 2.2.4', '< 3.0'
 
