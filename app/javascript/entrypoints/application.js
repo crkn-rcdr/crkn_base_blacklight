@@ -910,7 +910,14 @@ function initSearchNavigationLoading() {
     if (!link) return;
 
     const href = (link.getAttribute('href') || '').trim();
-    if (!href || href === '#' || href.startsWith('javascript:')) return;
+    if (!href || href === '#' || /^(?:javascript|data|vbscript):/i.test(href)) return;
+    let parsedHref;
+    try {
+      parsedHref = new URL(href, window.location.origin);
+    } catch {
+      return;
+    }
+    if (parsedHref.protocol !== 'http:' && parsedHref.protocol !== 'https:') return;
     if (link.target && link.target !== '_self') return;
 
     const fr = isFrench();
