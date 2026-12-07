@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus";
+import { resolveManifestBase } from "../utils/manifest_url";
 
 const TRANSPARENT_NAV_IMAGE =
   "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
@@ -131,27 +132,10 @@ export default class extends Controller {
       const overlay = container.querySelector(".featured-item__activate, .collection-item__activate");
 
       (async () => {
-        let manifestBase =
-          document.querySelector('meta[name="iiif-manifest-base"]')?.getAttribute("content")?.replace(/\/+$/, "") ||
-          "https://www2-iiif-pres.canadiana.ca/manifest";
-        try {
-          const url = new URL(manifestBase, window.location.origin);
-          // Only borrow the page's port when the page itself is served from a dev/.local proxy
-          // hostname. When browsing the app container directly (e.g. localhost:3000), the page
-          // port belongs to Rails, not the IIIF Presentation API behind HAProxy.
-          const pageOnDevHost = window.location.hostname.includes("-dev.canadiana.ca") || window.location.hostname.endsWith(".local");
-          if (url.hostname.includes("-dev.canadiana.ca") || url.hostname.endsWith(".local") || window.location.hostname.includes("-dev.canadiana.ca")) {
-            if (window.location.hostname.startsWith("www-") && url.hostname.startsWith("www2-")) {
-              url.hostname = url.hostname.replace("www2-", "www-");
-            } else if (window.location.hostname.startsWith("www2-") && url.hostname.startsWith("www-")) {
-              url.hostname = url.hostname.replace("www-", "www2-");
-            }
-            if (window.location.port && !url.port && pageOnDevHost) {
-              url.port = window.location.port;
-            }
-            manifestBase = url.toString().replace(/\/+$/, "");
-          }
-        } catch (e) {}
+        const manifestBase = resolveManifestBase(
+          document.querySelector('meta[name="iiif-manifest-base"]')?.getAttribute("content"),
+          window.location
+        );
         const imageBase =
           document.querySelector('meta[name="iiif-image-base"]')?.getAttribute("content")?.replace(/\/+$/, "") ||
           "https://image-tor.canadiana.ca/iiif/2";

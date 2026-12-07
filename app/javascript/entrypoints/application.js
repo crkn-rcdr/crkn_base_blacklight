@@ -1,5 +1,6 @@
 import Lenis from 'lenis'
 import { application } from '../controllers/index.js'
+import { resolveManifestBase } from '../utils/manifest_url.js'
 import '../styles/search_loading.css'
 
 // If using a TypeScript entrypoint file:
@@ -81,24 +82,10 @@ function initMiradorViewer() {
   let contentSearch = {};
   const params = new URLSearchParams(window.location.search);
   if (params.has("q")) contentSearch = { query: params.get("q") };
-  let manifestBase = document.querySelector('meta[name="iiif-manifest-base"]')?.content || "https://www2-iiif-pres.canadiana.ca/manifest";
-  try {
-    const url = new URL(manifestBase, window.location.origin);
-    if (url.hostname.includes("-dev.canadiana.ca") || url.hostname.endsWith(".local") || window.location.hostname.includes("-dev.canadiana.ca")) {
-      if (window.location.hostname.startsWith("www-") && url.hostname.startsWith("www2-")) {
-        url.hostname = url.hostname.replace("www2-", "www-");
-      } else if (window.location.hostname.startsWith("www2-") && url.hostname.startsWith("www-")) {
-        url.hostname = url.hostname.replace("www-", "www2-");
-      }
-      // Only borrow the page's port when the page itself is on a dev/.local proxy hostname
-      // (on localhost:3000 the port belongs to Rails, not the IIIF Presentation API).
-      const pageOnDevHost = window.location.hostname.includes("-dev.canadiana.ca") || window.location.hostname.endsWith(".local");
-      if (window.location.port && !url.port && pageOnDevHost) {
-        url.port = window.location.port;
-      }
-      manifestBase = url.toString();
-    }
-  } catch (e) {}
+  const manifestBase = resolveManifestBase(
+    document.querySelector('meta[name="iiif-manifest-base"]')?.content,
+    window.location
+  );
   let normalizedBase = manifestBase.endsWith('/') ? manifestBase : manifestBase + '/';
   let cleanDocId = documentId.replace(/^https?:\/\/[^/]+\//, '').replace(/^ark:?\/?/, '').replace(/^\/+/, '');
   const manifestParam = params.get("manifest");

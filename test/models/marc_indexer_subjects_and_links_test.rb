@@ -121,6 +121,57 @@ class MarcIndexerSubjectsAndLinksTest < ActiveSupport::TestCase
     assert_includes doc['related_items_tsim'], 'Continued by: The Daily News'
   end
 
+  test "indexes 246 varying title, 580 complex linking note, 730/740 added titles, and 751/752 places" do
+    record = MARC::Record.new
+    record.append(MARC::ControlField.new('001', +'oocihm.test008'))
+    record.append(MARC::DataField.new('246', '1', '3', MARC::Subfield.new('a', +'Alternate Title.')))
+    record.append(MARC::DataField.new('580', ' ', ' ', MARC::Subfield.new('a', +'Merged with Foo to form Bar.')))
+    record.append(MARC::DataField.new('730', '0', ' ', MARC::Subfield.new('a', +'Uniform Added Title.')))
+    record.append(MARC::DataField.new('740', '0', ' ', MARC::Subfield.new('a', +'Analytical Added Title.')))
+    record.append(
+      MARC::DataField.new(
+        '752', ' ', ' ',
+        MARC::Subfield.new('a', +'Canada'),
+        MARC::Subfield.new('b', +'Ontario'),
+        MARC::Subfield.new('d', +'Ottawa.')
+      )
+    )
+    record.append(
+      MARC::DataField.new(
+        '751', ' ', ' ',
+        MARC::Subfield.new('a', +'Montreal (Quebec).')
+      )
+    )
+
+    doc = @indexer.map_record(record)
+    assert_includes doc['varying_title_tsim'], 'Alternate Title'
+    assert_includes doc['complex_linking_note_tsim'], 'Merged with Foo to form Bar'
+    assert_includes doc['title_added_entry_tsim'], 'Uniform Added Title'
+    assert_includes doc['title_added_entry_tsim'], 'Analytical Added Title'
+    assert_includes doc['place_added_entry_tsim'], 'Canada -- Ontario -- Ottawa'
+    assert_includes doc['place_added_entry_tsim'], 'Montreal (Quebec)'
+  end
+
+  test "indexes 999 collection paths into hierarchical collectionen_path and collectionfr_path" do
+    record = MARC::Record.new
+    record.append(MARC::ControlField.new('001', +'oocihm.test009'))
+    record.append(
+      MARC::DataField.new(
+        '999', ' ', ' ',
+        MARC::Subfield.new('e', +'Serials'),
+        MARC::Subfield.new('e', +'Newspapers.'),
+        MARC::Subfield.new('f', +'Publications en série'),
+        MARC::Subfield.new('f', +'Journaux.')
+      )
+    )
+
+    doc = @indexer.map_record(record)
+    assert_includes doc['collectionen_path'], 'Serials'
+    assert_includes doc['collectionen_path'], 'Serials/Newspapers'
+    assert_includes doc['collectionfr_path'], 'Publications en série'
+    assert_includes doc['collectionfr_path'], 'Publications en série/Journaux'
+  end
+
   # =========================================================================
   # Issue #106: Search Result Stub Fields
   # =========================================================================
