@@ -90,7 +90,10 @@ function initMiradorViewer() {
       } else if (window.location.hostname.startsWith("www2-") && url.hostname.startsWith("www-")) {
         url.hostname = url.hostname.replace("www-", "www2-");
       }
-      if (window.location.port && !url.port) {
+      // Only borrow the page's port when the page itself is on a dev/.local proxy hostname
+      // (on localhost:3000 the port belongs to Rails, not the IIIF Presentation API).
+      const pageOnDevHost = window.location.hostname.includes("-dev.canadiana.ca") || window.location.hostname.endsWith(".local");
+      if (window.location.port && !url.port && pageOnDevHost) {
         url.port = window.location.port;
       }
       manifestBase = url.toString();
