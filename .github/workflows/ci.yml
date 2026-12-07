@@ -46,5 +46,8 @@ jobs:
       - name: Verify Assets Precompile
         run: bundle exec rails assets:precompile
 
+      - name: Run JavaScript Unit Tests
+        run: node --test test/javascript/*.mjs
+
       - name: Run Rails Test Suite
         run: bundle exec rails test
