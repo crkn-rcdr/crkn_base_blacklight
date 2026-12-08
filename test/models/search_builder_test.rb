@@ -17,9 +17,10 @@ class SearchBuilderTest < ActiveSupport::TestCase
     assert_equal "chocolate chip", params[:fulltext_q]
     assert_includes params[:q], '_query_:"{!join from=manifestid to=manifestid_s fromIndex=content_search score=max v=$q_fulltext}"'
     assert_includes params[:q], '_query_:"{!join from=serial_key_s to=id v=\'{!join from=manifestid to=manifestid_s fromIndex=content_search score=max v=$q_fulltext}\'}"'
-    assert_includes params[:q], '_query_:"{!edismax qf=$all_fields_qf pf=$all_fields_pf qs=0 v=$q_meta}"^2'
-    assert_includes params[:q_fulltext], 'qs=0'
+    assert_includes params[:q], '_query_:"{!edismax qf=$all_fields_qf pf=$all_fields_pf qs=0 mm=$search_mm v=$q_meta}"^2'
+    assert_includes params[:q_fulltext], 'qs=0 mm=$search_mm'
     assert_equal 0, params[:qs]
+    assert_equal SearchBuilder::DEFAULT_MM, params[:search_mm]
   end
 
   test "apply_fulltext_join transforms blank search_field query into lucene with fulltext joins" do
@@ -123,5 +124,61 @@ class SearchBuilderTest < ActiveSupport::TestCase
 
     assert_equal SearchBuilder::MAX_QUERY_WORDS, params[:fulltext_q].split(/\s+/).length
     assert_equal 0, params[:fulltext_q].count('"') % 2
+  end
+
+  test "3-word queries enforce DEFAULT_MM (3<-1) so all 3 terms are required" do
+    %w[all_fields full_title_tsim tx_gen].each do |field|
+      @controller.params = ActionController::Parameters.new({ q: "Indian Act Regulation*", search_field: field })
+      builder = SearchBuilder.new(@controller).with({ q: "Indian Act Regulation*", search_field: field })
+      params = builder.processed_parameters
+
+      assert_equal SearchBuilder::DEFAULT_MM, params[:mm], "Expected DEFAULT_MM for search_field=#{field}"
+      if field == "all_fields" || field == "tx_gen"
+        assert_equal SearchBuilder::DEFAULT_MM, params[:search_mm]
+      end
+    end
+  end
+
+  test "pipe alternate operator groups adjacent terms into parenthesized OR without relaxing mm" do
+    @controller.params = ActionController::Parameters.new({ q: "ontario york | toronto", search_field: "all_fields" })
+    builder = SearchBuilder.new(@controller).with({ q: "ontario york | toronto", search_field: "all_fields" })
+    params = builder.processed_parameters
+
+    assert_equal "ontario (york OR toronto)", params[:q_meta]
+    assert_equal "ontario (york OR toronto)", params[:fulltext_q]
+    assert_equal SearchBuilder::DEFAULT_MM, params[:mm]
+    assert_equal SearchBuilder::DEFAULT_MM, params[:search_mm]
+  end
+
+  test "pipe alternate operator supports quoted phrases and multiple alternatives" do
+    @controller.params = ActionController::Parameters.new({ q: 'ontario "quebec city" | "montreal" | ottawa', search_field: "all_fields" })
+    builder = SearchBuilder.new(@controller).with({ q: 'ontario "quebec city" | "montreal" | ottawa', search_field: "all_fields" })
+    params = builder.processed_parameters
+
+    assert_equal 'ontario ("quebec city" OR "montreal" OR ottawa)', params[:q_meta]
+    assert_equal SearchBuilder::DEFAULT_MM, params[:mm]
+  end
+
+  test "unparenthesized top-level OR still relaxes mm to 1" do
+    @controller.params = ActionController::Parameters.new({ q: "york OR toronto", search_field: "all_fields" })
+    builder = SearchBuilder.new(@controller).with({ q: "york OR toronto", search_field: "all_fields" })
+    params = builder.processed_parameters
+
+    assert_equal 1, params[:mm]
+    assert_equal "1", params[:search_mm]
+  end
+
+  test "field search prefixes (ti:, au:, su:) attach Solr edismax aliases and bypass content_search OCR join" do
+    %w[ti:vancouver au:macdonald su:canada].each do |query|
+      @controller.params = ActionController::Parameters.new({ q: query, search_field: "all_fields" })
+      builder = SearchBuilder.new(@controller).with({ q: query, search_field: "all_fields" })
+      params = builder.processed_parameters
+
+      assert_equal SearchBuilder::FIELD_PREFIX_ALIASES[:'f.ti.qf'], params[:'f.ti.qf']
+      assert_equal SearchBuilder::FIELD_PREFIX_ALIASES[:'f.au.qf'], params[:'f.au.qf']
+      assert_equal SearchBuilder::FIELD_PREFIX_ALIASES[:'f.su.qf'], params[:'f.su.qf']
+      assert_not_equal "lucene", params[:defType], "Expected #{query} to skip fulltext join"
+      assert_nil params[:q_fulltext]
+    end
   end
 end

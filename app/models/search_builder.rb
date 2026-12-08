@@ -5,6 +5,15 @@ class SearchBuilder < Blacklight::SearchBuilder
 
 
   MAX_QUERY_WORDS = 64
+  DEFAULT_MM = '3<-1 5<-2 6<90%'
+  FIELD_PREFIX_REGEX = /\b(?:ti|au|su):(?=\S)/i
+  FIELD_PREFIX_ALIASES = {
+    :'f.ti.qf' => 'full_title_tsim^3 title_tsim^2 title_addl_tsim',
+    :'f.au.qf' => 'author_tsim',
+    :'f.su.qf' => 'subject_tsim'
+  }.freeze
+  PIPE_OPERAND_REGEX = /(?:[+-])?(?:[A-Za-z_][A-Za-z0-9_]*:)?(?:"[^"]*"|[^\s()|]+)/
+  PIPE_CHAIN_REGEX = /#{PIPE_OPERAND_REGEX}(?:\s*\|\s*#{PIPE_OPERAND_REGEX})+/
 
   self.default_processor_chain += [
     :add_inclusive_facet_fq_to_solr,
@@ -34,6 +43,9 @@ class SearchBuilder < Blacklight::SearchBuilder
     # Enforce exact phrase matching (qs=0) for user-quoted phrases across all search fields
     # while preserving explicit proximity syntax (e.g. "Barbara Howard"~2) and ps phrase boosts.
     solr_parameters[:qs] = 0
+    # Require all terms for 1-, 2-, and 3-word queries so 3-word searches (e.g. "Indian Act Regulation*")
+    # cannot silently drop a term and return false positives.
+    solr_parameters[:mm] ||= DEFAULT_MM
 
     # Prevent Lucene TooManyNestedClauses (maxClauseCount=1024 across ~32 qf fields)
     # when patrons paste very long titles/abstracts into the search box.
@@ -44,20 +56,45 @@ class SearchBuilder < Blacklight::SearchBuilder
       solr_parameters[:q] = q
     end
 
-    # If the user used the documented '|' alternate term operator, replace with ' OR '
+    # If the user used the documented '|' alternate term operator, group adjacent
+    # alternatives into parenthesized OR clauses (e.g. "ontario york | toronto" ->
+    # "ontario (york OR toronto)") so surrounding terms remain required.
     if q.include?('|')
-      q = q.gsub(/\s*\|\s*/, ' OR ')
+      q = group_pipe_alternates(q)
       solr_parameters[:q] = q
+    end
+
+    # Support documented field search prefixes (ti:, au:, su:) via Solr edismax aliases.
+    if q.match?(FIELD_PREFIX_REGEX)
+      FIELD_PREFIX_ALIASES.each { |k, v| solr_parameters[k] ||= v }
     end
 
     # Track the normalized/capped user query for apply_fulltext_join before
     # boost_and_expand_id_queries wraps single-token IDs into `(tok) OR id:...`.
     @normalized_user_q = q.strip
 
-    # If query contains explicit boolean OR, relax minimum match so Solr doesn't require 100% of terms
-    if q =~ /\bOR\b/
+    # Only relax minimum match to 1 when there is an unparenthesized top-level OR
+    # (so grouped queries like "ontario (york OR toronto)" still require "ontario").
+    if has_top_level_or?(q)
       solr_parameters[:mm] = 1
     end
+  end
+
+  def group_pipe_alternates(query)
+    query.gsub(PIPE_CHAIN_REGEX) do |chain|
+      parts = chain.split(/\s*\|\s*/).reject(&:empty?)
+      "(#{parts.join(' OR ')})"
+    end
+  end
+
+  def has_top_level_or?(query)
+    stripped = query.gsub(/"[^"]*"/, ' ')
+    loop do
+      collapsed = stripped.gsub(/\([^()]*\)/, ' ')
+      break if collapsed == stripped
+      stripped = collapsed
+    end
+    stripped.match?(/\bOR\b/)
   end
 
   def add_inclusive_facet_fq_to_solr(solr_parameters)
@@ -334,21 +371,27 @@ class SearchBuilder < Blacklight::SearchBuilder
       if raw_q == '*:*' || raw_q == '*'
         solr_parameters[:q] = '{!frange l=1}has_full_text_eff'
       else
+        solr_parameters[:search_mm] = (solr_parameters[:mm] || DEFAULT_MM).to_s
         solr_parameters[:fulltext_q] = raw_q
-        solr_parameters[:q_fulltext] = '{!edismax qf="ocrtext ocrtext_general ocrtext_en ocrtext_fr" qs=0 v=$fulltext_q}'
+        solr_parameters[:q_fulltext] = '{!edismax qf="ocrtext ocrtext_general ocrtext_en ocrtext_fr" qs=0 mm=$search_mm v=$fulltext_q}'
         solr_parameters[:q] = %(_query_:"{!join from=manifestid to=manifestid_s fromIndex=content_search score=#{join_score} v=$q_fulltext}" OR _query_:"{!join from=serial_key_s to=id v='{!join from=manifestid to=manifestid_s fromIndex=content_search score=#{join_score} v=$q_fulltext}'}")
       end
     elsif search_field.blank? || search_field == 'all_fields'
       return if raw_q == '*:*' || raw_q == '*'
 
+      # Field-prefixed queries (ti:, au:, su:) target MARC metadata fields only;
+      # joining content_search OCR would pollute results with literal "ti"/"au"/"su" tokens.
+      return if raw_q.match?(FIELD_PREFIX_REGEX)
+
       meta_q = (solr_parameters[:q] || raw_q).to_s.strip
       solr_parameters[:defType] = 'lucene'
+      solr_parameters[:search_mm] = (solr_parameters[:mm] || DEFAULT_MM).to_s
       solr_parameters[:q_meta] = meta_q
       solr_parameters[:fulltext_q] = (@normalized_user_q.presence || raw_q).to_s.strip
       solr_parameters[:all_fields_qf] ||= (solr_parameters[:qf] || CatalogController::ALL_FIELDS_QF)
       solr_parameters[:all_fields_pf] ||= (solr_parameters[:pf] || CatalogController::ALL_FIELDS_PF)
-      solr_parameters[:q_fulltext] = '{!edismax qf="ocrtext ocrtext_general ocrtext_en ocrtext_fr" qs=0 v=$fulltext_q}'
-      solr_parameters[:q] = %(_query_:"{!edismax qf=$all_fields_qf pf=$all_fields_pf qs=0 v=$q_meta}"^2 OR _query_:"{!join from=manifestid to=manifestid_s fromIndex=content_search score=#{join_score} v=$q_fulltext}" OR _query_:"{!join from=serial_key_s to=id v='{!join from=manifestid to=manifestid_s fromIndex=content_search score=#{join_score} v=$q_fulltext}'}")
+      solr_parameters[:q_fulltext] = '{!edismax qf="ocrtext ocrtext_general ocrtext_en ocrtext_fr" qs=0 mm=$search_mm v=$fulltext_q}'
+      solr_parameters[:q] = %(_query_:"{!edismax qf=$all_fields_qf pf=$all_fields_pf qs=0 mm=$search_mm v=$q_meta}"^2 OR _query_:"{!join from=manifestid to=manifestid_s fromIndex=content_search score=#{join_score} v=$q_fulltext}" OR _query_:"{!join from=serial_key_s to=id v='{!join from=manifestid to=manifestid_s fromIndex=content_search score=#{join_score} v=$q_fulltext}'}")
     end
   end
 
